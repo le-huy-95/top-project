@@ -1,0 +1,615 @@
+{
+  "info": {
+    "name": "Shopee Chat System (nestjs-app + nestjs-mockdata)",
+    "_postman_id": "b6f3a2c1-1d2e-4a5b-9c8d-7e6f5a4b3c21",
+    "description": "Bộ sưu tập API cho hệ thống chat mô phỏng Shopee.\n\n- nestjs-app (ISV / ứng dụng người dùng): đăng ký, đăng nhập, refresh token, uỷ quyền Shopee (OAuth mock), lấy hội thoại, gửi tin nhắn, đồng bộ, nhận webhook push.\n- nestjs-mockdata (Shopee Open Platform mock): trang Authorization (auth_partner), đăng nhập mock, và các API ký HMAC chuẩn V2 (get_conversation_list, get_message, send_message, simulate_incoming, read_conversation).\n\nLuồng dùng nhanh:\n1. (nestjs-app) Auth > Register: đăng ký tài khoản thường (chỉ username/password/displayName, KHÔNG chia seller/buyer). Tài khoản mới được kết nối sẵn tới shop demo nên test chat được ngay. Tự lưu {{token}} + {{refresh_token}}.\n2. (nestjs-app) Auth > Login -> tự động lưu {{token}} + {{refresh_token}}.\n3. (nestjs-app) Auth > Refresh Token -> lấy access_token mới khi hết hạn.\n4. (nestjs-app) Shopee OAuth > Authorize -> lấy authorization_url; mở URL đó để đăng nhập mock; trang login gọi Save Credentials để lưu uỷ quyền.\n5. (nestjs-app) Chat > List Conversations / Send Message / Sync.\n6. (nestjs-mockdata) gọi trực tiếp sang Shopee mock, sign được tạo tự động bằng pre-request script ở cấp collection (sellerchat, auth_partner, webhook push).\n\nLƯU Ý CỔNG: nestjs-mockdata chạy ở PORT=3002 (xem .env). nestjs-app dùng SHOPEE_BASE_URL trỏ sang mock. Nếu gọi trực tiếp mock thì dùng {{mock_base_url}} = 3002; gọi app dùng {{app_base_url}} = 3000.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "event": [
+    {
+      "listen": "prerequisite",
+      "script": {
+        "type": "text/javascript",
+        "exec": [
+          "var rawPath = pm.request.url.getPath();",
+          "var partnerId = pm.collectionVariables.get('partner_id');",
+          "var partnerKey = pm.collectionVariables.get('partner_key');",
+          "var accessToken = pm.collectionVariables.get('access_token');",
+          "var shopId = pm.collectionVariables.get('shop_id');",
+          "",
+          "// 1) Sign chuẩn V2 cho mọi request gọi sang Shopee mock sellerchat.",
+          "//    baseString = partner_id + path + timestamp + access_token + shop_id + JSON.stringify(body)",
+          "if (rawPath && rawPath.indexOf('/api/v2/sellerchat') === 0) {",
+          "    var timestamp = Math.floor(Date.now() / 1000);",
+          "    var bodyRaw = '';",
+          "    if (pm.request.body && pm.request.body.raw) {",
+          "        bodyRaw = pm.variables.replaceIn(pm.request.body.raw);",
+          "    }",
+          "    var normalized = '{}';",
+          "    try {",
+          "        normalized = JSON.stringify(JSON.parse(bodyRaw || '{}'));",
+          "    } catch (e) {",
+          "        normalized = bodyRaw;",
+          "    }",
+          "    var baseString = partnerId + rawPath + timestamp + accessToken + shopId + normalized;",
+          "    var sign = CryptoJS.HmacSHA256(baseString, partnerKey).toString(CryptoJS.enc.Hex);",
+          "    pm.collectionVariables.set('timestamp', timestamp);",
+          "    pm.collectionVariables.set('sign', sign);",
+          "}",
+          "",
+          "// 2) Public sign cho Authorization URL (auth_partner).",
+          "//    baseString = partner_id + path + timestamp",
+          "if (rawPath && rawPath.indexOf('/api/v2/shop/auth_partner') === 0) {",
+          "    var tsAuth = Math.floor(Date.now() / 1000);",
+          "    var baseAuth = partnerId + rawPath + tsAuth;",
+          "    var signAuth = CryptoJS.HmacSHA256(baseAuth, partnerKey).toString(CryptoJS.enc.Hex);",
+          "    pm.collectionVariables.set('timestamp', tsAuth);",
+          "    pm.collectionVariables.set('sign', signAuth);",
+          "}",
+          "",
+          "// 3) Push sign cho webhook (Shopee mock -> nestjs-app).",
+          "//    baseString = partner_id + shop_id + timestamp + JSON.stringify(data)",
+          "//    Sign được tính theo đúng body bạn đang gửi (shop_id, timestamp, data).",
+          "if (rawPath && rawPath.indexOf('/webhook/shopee/push') === 0) {",
+          "    var pushRaw = '';",
+          "    if (pm.request.body && pm.request.body.raw) {",
+          "        pushRaw = pm.variables.replaceIn(pm.request.body.raw);",
+          "    }",
+          "    try {",
+          "        var parsed = JSON.parse(pushRaw || '{}');",
+          "        var pushShopId = String(parsed.shop_id !== undefined ? parsed.shop_id : shopId);",
+          "        var pushTs = parsed.timestamp;",
+          "        var dataString = JSON.stringify(parsed.data || {});",
+          "        var basePush = partnerId + pushShopId + pushTs + dataString;",
+          "        var pushSign = CryptoJS.HmacSHA256(basePush, partnerKey).toString(CryptoJS.enc.Hex);",
+          "        pm.collectionVariables.set('push_sign', pushSign);",
+          "    } catch (e) {",
+          "        console.log('Không parse được body webhook push:', e);",
+          "    }",
+          "}"
+        ]
+      }
+    }
+  ],
+  "variable": [
+    { "key": "app_base_url", "value": "http://localhost:3000", "type": "string" },
+    { "key": "mock_base_url", "value": "http://localhost:3002", "type": "string" },
+    { "key": "partner_id", "value": "1000001", "type": "string" },
+    { "key": "partner_key", "value": "test_partner_key_for_mock_api", "type": "string" },
+    { "key": "access_token", "value": "mock_access_token_abc123", "type": "string" },
+    { "key": "shop_id", "value": "12345678", "type": "string" },
+    { "key": "token", "value": "", "type": "string" },
+    { "key": "refresh_token", "value": "", "type": "string" },
+    { "key": "user_id", "value": "", "type": "string" },
+    { "key": "conversation_id", "value": "", "type": "string" },
+    { "key": "timestamp", "value": "", "type": "string" },
+    { "key": "sign", "value": "", "type": "string" },
+    { "key": "push_sign", "value": "", "type": "string" },
+    { "key": "authorization_url", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "nestjs-app (ISV)",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{app_base_url}}/health",
+              "host": ["{{app_base_url}}"],
+              "path": ["health"]
+            },
+            "description": "Kiểm tra nestjs-app còn sống. Không cần tham số. Response: { status: 'ok', service: 'nestjs-app' }."
+          }
+        },
+        {
+          "name": "Auth - Register",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var res = pm.response.json();",
+                  "if (res && res.access_token) {",
+                  "    pm.collectionVariables.set('token', res.access_token);",
+                  "}",
+                  "if (res && res.refresh_token) {",
+                  "    pm.collectionVariables.set('refresh_token', res.refresh_token);",
+                  "}",
+                  "if (res && res.account && res.account.id) {",
+                  "    pm.collectionVariables.set('user_id', res.account.id);",
+                  "}",
+                  "console.log('Đã đăng ký + lưu token cho', res.account && res.account.username);",
+                  "pm.test('Có access_token', function () {",
+                  "    pm.expect(res.access_token).to.be.a('string');",
+                  "});",
+                  "pm.test('Có refresh_token', function () {",
+                  "    pm.expect(res.refresh_token).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"user01\",\n  \"password\": \"secret123\",\n  \"displayName\": \"Người dùng demo\",\n  \"externalId\": \"buyer_user01\"\n}"
+            },
+            "url": {
+              "raw": "{{app_base_url}}/auth/register",
+              "host": ["{{app_base_url}}"],
+              "path": ["auth", "register"]
+            },
+            "description": "Đăng ký tài khoản thường (không chia seller/buyer).\n\nCác trường body:\n- username (string, bắt buộc): tên đăng nhập.\n- password (string, bắt buộc, >= 6 ký tự).\n- displayName (string, bắt buộc): tên hiển thị.\n- externalId (string, tuỳ chọn): định danh chat. Bỏ trống -> mặc định lấy theo username.\n\nTài khoản mới được kết nối sẵn tới shop demo ({{shop_id}}) nên test chat được ngay. Response trả về access_token + refresh_token và được tự lưu vào {{token}} / {{refresh_token}} / {{user_id}}."
+          }
+        },
+        {
+          "name": "Auth - Login",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var res = pm.response.json();",
+                  "if (res && res.access_token) {",
+                  "    pm.collectionVariables.set('token', res.access_token);",
+                  "}",
+                  "if (res && res.refresh_token) {",
+                  "    pm.collectionVariables.set('refresh_token', res.refresh_token);",
+                  "}",
+                  "if (res && res.account && res.account.id) {",
+                  "    pm.collectionVariables.set('user_id', res.account.id);",
+                  "}",
+                  "console.log('Đã lưu token + refresh_token cho', res.account && res.account.username);",
+                  "pm.test('Có access_token', function () {",
+                  "    pm.expect(res.access_token).to.be.a('string');",
+                  "});",
+                  "pm.test('Có refresh_token', function () {",
+                  "    pm.expect(res.refresh_token).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"user01\",\n  \"password\": \"secret123\"\n}"
+            },
+            "url": {
+              "raw": "{{app_base_url}}/auth/login",
+              "host": ["{{app_base_url}}"],
+              "path": ["auth", "login"]
+            },
+            "description": "Đăng nhập.\n\nCác trường body:\n- username (string, bắt buộc).\n- password (string, bắt buộc, >= 6 ký tự).\n\nDùng tài khoản vừa đăng ký (hoặc tài khoản seed sẵn nếu có). Tự lưu access_token -> {{token}}, refresh_token -> {{refresh_token}}, account.id -> {{user_id}}."
+          }
+        },
+        {
+          "name": "Auth - Refresh Token",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var res = pm.response.json();",
+                  "if (res && res.access_token) {",
+                  "    pm.collectionVariables.set('token', res.access_token);",
+                  "}",
+                  "if (res && res.refresh_token) {",
+                  "    pm.collectionVariables.set('refresh_token', res.refresh_token);",
+                  "}",
+                  "pm.test('Có access_token mới', function () {",
+                  "    pm.expect(res.access_token).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"refresh_token\": \"{{refresh_token}}\"\n}"
+            },
+            "url": {
+              "raw": "{{app_base_url}}/auth/refresh",
+              "host": ["{{app_base_url}}"],
+              "path": ["auth", "refresh"]
+            },
+            "description": "Dùng refresh_token để lấy access_token mới khi access_token hết hạn.\n\nCác trường body:\n- refresh_token (string, bắt buộc): mặc định lấy từ biến {{refresh_token}} đã lưu sau khi login/register.\n\nTự cập nhật lại {{token}} và {{refresh_token}}."
+          }
+        },
+        {
+          "name": "Auth - Me",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{app_base_url}}/auth/me",
+              "host": ["{{app_base_url}}"],
+              "path": ["auth", "me"]
+            },
+            "description": "Lấy thông tin tài khoản đang đăng nhập (theo JWT).\n\nYêu cầu header Authorization: Bearer {{token}}. Không cần body."
+          }
+        },
+        {
+          "name": "Shopee OAuth - Authorize",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var res = pm.response.json();",
+                  "if (res && res.authorization_url) {",
+                  "    pm.collectionVariables.set('authorization_url', res.authorization_url);",
+                  "    console.log('Mở URL này để đăng nhập mock:', res.authorization_url);",
+                  "}",
+                  "pm.test('Có authorization_url', function () {",
+                  "    pm.expect(res.authorization_url).to.be.a('string');",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{app_base_url}}/shopee/authorize",
+              "host": ["{{app_base_url}}"],
+              "path": ["shopee", "authorize"]
+            },
+            "description": "Tạo Authorization URL trỏ tới Shopee mock (auth_partner). Mở URL trả về để vào trang đăng nhập mock; sau khi đăng nhập, trang login sẽ gọi 'Shopee OAuth - Save Credentials' để lưu uỷ quyền.\n\nYêu cầu header Authorization: Bearer {{token}} (state = id user đang đăng nhập). Không cần body. Response: { authorization_url }."
+          }
+        },
+        {
+          "name": "Shopee OAuth - Save Credentials",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"userId\": \"{{user_id}}\",\n  \"shopId\": \"{{shop_id}}\",\n  \"accessToken\": \"{{access_token}}\",\n  \"refreshToken\": \"mock_refresh_token_demo\",\n  \"partnerId\": \"{{partner_id}}\"\n}"
+            },
+            "url": {
+              "raw": "{{app_base_url}}/shopee/credentials",
+              "host": ["{{app_base_url}}"],
+              "path": ["shopee", "credentials"]
+            },
+            "description": "Lưu thông tin uỷ quyền Shopee vào database (thường do trang login mock gọi tự động sau khi đăng nhập). partner_key luôn lấy từ config server, KHÔNG nhận từ client.\n\nCác trường body:\n- userId (string, bắt buộc): id user (= {{user_id}}, chính là state truyền qua Authorization URL).\n- shopId (string, bắt buộc): id shop được uỷ quyền.\n- accessToken (string, bắt buộc).\n- refreshToken (string, bắt buộc).\n- partnerId (string, tuỳ chọn): nếu gửi phải khớp partner_id của server, nếu thiếu sẽ lấy theo config."
+          }
+        },
+        {
+          "name": "Shopee OAuth - Callback",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{app_base_url}}/shopee/callback?shop_id={{shop_id}}&code=mock_auth_code_demo",
+              "host": ["{{app_base_url}}"],
+              "path": ["shopee", "callback"],
+              "query": [
+                { "key": "shop_id", "value": "{{shop_id}}" },
+                { "key": "code", "value": "mock_auth_code_demo" }
+              ]
+            },
+            "description": "Trang đích sau khi uỷ quyền xong (được Shopee mock redirect về). Trả về một trang HTML xác nhận.\n\nCác query:\n- shop_id (string): id shop vừa uỷ quyền.\n- code (string, tuỳ chọn): mã uỷ quyền do mock trả về."
+          }
+        },
+        {
+          "name": "Chat - List Conversations",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var res = pm.response.json();",
+                  "if (Array.isArray(res) && res.length && res[0].conversationId) {",
+                  "    pm.collectionVariables.set('conversation_id', res[0].conversationId);",
+                  "    console.log('Đã lưu conversation_id =', res[0].conversationId);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{app_base_url}}/chat/conversations",
+              "host": ["{{app_base_url}}"],
+              "path": ["chat", "conversations"]
+            },
+            "description": "Lấy danh sách hội thoại. Seller -> theo shopId, Buyer -> theo externalId.\n\nYêu cầu header Authorization: Bearer {{token}}. Không cần body. Tự lưu conversation_id đầu tiên nếu có."
+          }
+        },
+        {
+          "name": "Chat - Get Messages",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{app_base_url}}/chat/conversations/{{conversation_id}}/messages",
+              "host": ["{{app_base_url}}"],
+              "path": ["chat", "conversations", "{{conversation_id}}", "messages"]
+            },
+            "description": "Lấy danh sách tin nhắn trong một hội thoại.\n\nTham số path:\n- conversationId (= {{conversation_id}}): id hội thoại.\n\nYêu cầu header Authorization: Bearer {{token}}. Không cần body."
+          }
+        },
+        {
+          "name": "Chat - Send Message",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Authorization", "value": "Bearer {{token}}" },
+              { "key": "Content-Type", "value": "application/json" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"conversationId\": \"{{conversation_id}}\",\n  \"messageType\": \"text\",\n  \"content\": { \"text\": \"Xin chào, shop có thể hỗ trợ gì cho bạn?\" }\n}"
+            },
+            "url": {
+              "raw": "{{app_base_url}}/chat/send",
+              "host": ["{{app_base_url}}"],
+              "path": ["chat", "send"]
+            },
+            "description": "Gửi tin nhắn. Seller -> send_message (seller->buyer), Buyer -> simulate_incoming (buyer->seller). Tin được Shopee mock push ngược lại qua webhook.\n\nCác trường body:\n- conversationId (string, bắt buộc): id hội thoại (= {{conversation_id}}).\n- messageType (string, tuỳ chọn, mặc định 'text'): một trong text | image | product | order | sticker.\n- content (object, bắt buộc): nội dung theo loại, ví dụ:\n  - text:    { \"text\": \"Xin chào\" }\n  - image:   { \"url\": \"https://...\" }\n  - product: { \"item_id\": 123456 }\n\nYêu cầu header Authorization: Bearer {{token}}."
+          }
+        },
+        {
+          "name": "Chat - Sync Conversations",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{token}}" }],
+            "url": {
+              "raw": "{{app_base_url}}/chat/sync",
+              "host": ["{{app_base_url}}"],
+              "path": ["chat", "sync"]
+            },
+            "description": "Đồng bộ toàn bộ hội thoại từ Shopee mock về DB của nestjs-app.\n\nYêu cầu header Authorization: Bearer {{token}}. Không cần body. Response: { synced: <số hội thoại> }."
+          }
+        },
+        {
+          "name": "Webhook - Shopee Push",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"shop_id\": {{shop_id}},\n  \"code\": 10,\n  \"timestamp\": 1718000000,\n  \"data\": {\n    \"conversation_id\": \"{{conversation_id}}\",\n    \"message_id\": \"msg_demo_0001\",\n    \"from_id\": \"buyer_demo\",\n    \"to_id\": \"{{shop_id}}\",\n    \"message_type\": \"text\",\n    \"content\": { \"text\": \"Tin nhắn mô phỏng đẩy về qua webhook push\" },\n    \"timestamp\": 1718000000\n  },\n  \"sign\": \"{{push_sign}}\"\n}"
+            },
+            "url": {
+              "raw": "{{app_base_url}}/webhook/shopee/push",
+              "host": ["{{app_base_url}}"],
+              "path": ["webhook", "shopee", "push"]
+            },
+            "description": "Endpoint nhận push từ Shopee mock (thường mock tự gọi). Có thể tự test ở đây: pre-request script tự tính {{push_sign}} = HMAC(partner_id + shop_id + timestamp + JSON.stringify(data)).\n\nCác trường body:\n- shop_id (number, bắt buộc): id shop.\n- code (number, bắt buộc): mã sự kiện push.\n- timestamp (number, bắt buộc): epoch giây (sign tính theo đúng giá trị này).\n- data (object, bắt buộc): { conversation_id, message_id, from_id, to_id, message_type, content, timestamp }.\n- sign (string, bắt buộc): để {{push_sign}} cho script tự điền.\n\nLưu ý: sign được tính theo đúng body bạn nhập, nên nếu sửa data/shop_id/timestamp thì script vẫn ký lại cho khớp."
+          }
+        }
+      ]
+    },
+    {
+      "name": "nestjs-mockdata (Shopee mock)",
+      "description": "Gọi trực tiếp sang Shopee Open Platform mock. Request sellerchat / auth_partner được ký tự động (timestamp + sign) bằng pre-request script ở cấp collection. Query bắt buộc cho sellerchat: partner_id, timestamp, access_token, shop_id, sign.",
+      "item": [
+        {
+          "name": "Health",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{mock_base_url}}/health",
+              "host": ["{{mock_base_url}}"],
+              "path": ["health"]
+            },
+            "description": "Kiểm tra nestjs-mockdata còn sống. Response: { status: 'ok', service: 'nestjs-mockdata', database: 'datamock' }."
+          }
+        },
+        {
+          "name": "Auth Partner (Authorize URL)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{mock_base_url}}/api/v2/shop/auth_partner?partner_id={{partner_id}}&timestamp={{timestamp}}&sign={{sign}}&redirect={{app_base_url}}/shopee/callback&state={{user_id}}",
+              "host": ["{{mock_base_url}}"],
+              "path": ["api", "v2", "shop", "auth_partner"],
+              "query": [
+                { "key": "partner_id", "value": "{{partner_id}}" },
+                { "key": "timestamp", "value": "{{timestamp}}" },
+                { "key": "sign", "value": "{{sign}}" },
+                { "key": "redirect", "value": "{{app_base_url}}/shopee/callback" },
+                { "key": "state", "value": "{{user_id}}" }
+              ]
+            },
+            "description": "Trang Authorization của Shopee mock (giống auth_partner OpenPlatform). Xác thực partner_id + sign + timestamp rồi redirect (302) sang trang login mock.\n\nPre-request script tự sinh {{timestamp}} + {{sign}} (sign = HMAC(partner_id + path + timestamp)).\n\nCác query:\n- partner_id (bắt buộc).\n- timestamp (bắt buộc, tự sinh).\n- sign (bắt buộc, tự sinh).\n- redirect (tuỳ chọn): URL quay về sau khi login.\n- state (tuỳ chọn): id user (= {{user_id}}) để trang login biết lưu cho ai.\n\nLưu ý: timestamp chỉ hợp lệ trong 5 phút."
+          }
+        },
+        {
+          "name": "Auth Login (Mock)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var res = pm.response.json();",
+                  "var r = res && res.response;",
+                  "if (r && r.access_token) {",
+                  "    pm.collectionVariables.set('access_token', r.access_token);",
+                  "}",
+                  "if (r && r.shop_id) {",
+                  "    pm.collectionVariables.set('shop_id', String(r.shop_id));",
+                  "}",
+                  "console.log('Đăng nhập mock -> shop_id =', r && r.shop_id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"account\": \"shopee_seller_demo\",\n  \"password\": \"any_password\",\n  \"partner_id\": \"{{partner_id}}\",\n  \"region\": \"VN\"\n}"
+            },
+            "url": {
+              "raw": "{{mock_base_url}}/api/v2/auth/login",
+              "host": ["{{mock_base_url}}"],
+              "path": ["api", "v2", "auth", "login"]
+            },
+            "description": "Đăng nhập mock cho trang Authorization. Chấp nhận account/password bất kỳ (demo) và trả về shop_id + access_token + refresh_token theo style Shopee.\n\nCác trường body:\n- account (string, bắt buộc): email/phone/username.\n- password (string, bắt buộc).\n- partner_id (string, tuỳ chọn): nếu gửi phải khớp partner_id server.\n- region (string, tuỳ chọn): vùng (VN, SG, ...), chỉ mô phỏng.\n\nResponse trả về response.{shop_id, access_token, refresh_token, expire_in, partner_id}. Tự lưu access_token + shop_id."
+          }
+        },
+        {
+          "name": "Get Conversation List",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "var res = pm.response.json();",
+                  "var list = res && res.response && res.response.conversation_list;",
+                  "if (list && list.length) {",
+                  "    pm.collectionVariables.set('conversation_id', list[0].conversation_id);",
+                  "    console.log('Đã lưu conversation_id =', list[0].conversation_id);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"page_size\": 10\n}"
+            },
+            "url": {
+              "raw": "{{mock_base_url}}/api/v2/sellerchat/get_conversation_list?partner_id={{partner_id}}&timestamp={{timestamp}}&access_token={{access_token}}&shop_id={{shop_id}}&sign={{sign}}",
+              "host": ["{{mock_base_url}}"],
+              "path": ["api", "v2", "sellerchat", "get_conversation_list"],
+              "query": [
+                { "key": "partner_id", "value": "{{partner_id}}" },
+                { "key": "timestamp", "value": "{{timestamp}}" },
+                { "key": "access_token", "value": "{{access_token}}" },
+                { "key": "shop_id", "value": "{{shop_id}}" },
+                { "key": "sign", "value": "{{sign}}" }
+              ]
+            },
+            "description": "Lấy danh sách hội thoại của shop.\n\nCác trường body:\n- page_size (number, tuỳ chọn, 1-100, mặc định 10): số hội thoại mỗi trang.\n- cursor (string, tuỳ chọn): con trỏ phân trang (bỏ trống cho trang đầu).\n\nTự lưu conversation_id đầu tiên."
+          }
+        },
+        {
+          "name": "Get Message",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"conversation_id\": \"{{conversation_id}}\",\n  \"page_size\": 20\n}"
+            },
+            "url": {
+              "raw": "{{mock_base_url}}/api/v2/sellerchat/get_message?partner_id={{partner_id}}&timestamp={{timestamp}}&access_token={{access_token}}&shop_id={{shop_id}}&sign={{sign}}",
+              "host": ["{{mock_base_url}}"],
+              "path": ["api", "v2", "sellerchat", "get_message"],
+              "query": [
+                { "key": "partner_id", "value": "{{partner_id}}" },
+                { "key": "timestamp", "value": "{{timestamp}}" },
+                { "key": "access_token", "value": "{{access_token}}" },
+                { "key": "shop_id", "value": "{{shop_id}}" },
+                { "key": "sign", "value": "{{sign}}" }
+              ]
+            },
+            "description": "Lấy danh sách tin nhắn trong một hội thoại giữa người mua và người bán.\n\nCác trường body:\n- conversation_id (string, bắt buộc): id hội thoại (= {{conversation_id}}).\n- page_size (number, tuỳ chọn, 1-100, mặc định 20).\n- cursor (string, tuỳ chọn): con trỏ phân trang."
+          }
+        },
+        {
+          "name": "Send Message (Seller -> Buyer)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"conversation_id\": \"{{conversation_id}}\",\n  \"message_type\": \"text\",\n  \"content\": { \"text\": \"Cảm ơn bạn đã đặt hàng, shop sẽ gửi trong hôm nay nhé!\" }\n}"
+            },
+            "url": {
+              "raw": "{{mock_base_url}}/api/v2/sellerchat/send_message?partner_id={{partner_id}}&timestamp={{timestamp}}&access_token={{access_token}}&shop_id={{shop_id}}&sign={{sign}}",
+              "host": ["{{mock_base_url}}"],
+              "path": ["api", "v2", "sellerchat", "send_message"],
+              "query": [
+                { "key": "partner_id", "value": "{{partner_id}}" },
+                { "key": "timestamp", "value": "{{timestamp}}" },
+                { "key": "access_token", "value": "{{access_token}}" },
+                { "key": "shop_id", "value": "{{shop_id}}" },
+                { "key": "sign", "value": "{{sign}}" }
+              ]
+            },
+            "description": "Người bán gửi tin nhắn cho người mua.\n\nCác trường body:\n- conversation_id (string, bắt buộc).\n- message_type (string, tuỳ chọn, mặc định 'text'): text | image | product | order | sticker.\n- content (object, bắt buộc): ví dụ text { \"text\": \"...\" }, image { \"url\": \"https://...\" }, product { \"item_id\": 123456 }."
+          }
+        },
+        {
+          "name": "Simulate Incoming (Buyer -> Seller)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"conversation_id\": \"{{conversation_id}}\",\n  \"message_type\": \"text\",\n  \"content\": { \"text\": \"Shop ơi, đơn của mình bao giờ giao vậy?\" }\n}"
+            },
+            "url": {
+              "raw": "{{mock_base_url}}/api/v2/sellerchat/simulate_incoming?partner_id={{partner_id}}&timestamp={{timestamp}}&access_token={{access_token}}&shop_id={{shop_id}}&sign={{sign}}",
+              "host": ["{{mock_base_url}}"],
+              "path": ["api", "v2", "sellerchat", "simulate_incoming"],
+              "query": [
+                { "key": "partner_id", "value": "{{partner_id}}" },
+                { "key": "timestamp", "value": "{{timestamp}}" },
+                { "key": "access_token", "value": "{{access_token}}" },
+                { "key": "shop_id", "value": "{{shop_id}}" },
+                { "key": "sign", "value": "{{sign}}" }
+              ]
+            },
+            "description": "Mô phỏng người mua gửi tin nhắn đến người bán. Shopee mock sẽ push tin nhắn này ngược về nestjs-app qua webhook.\n\nCác trường body:\n- conversation_id (string, bắt buộc).\n- message_type (string, tuỳ chọn, mặc định 'text'): text | image | product | order | sticker.\n- content (object, bắt buộc)."
+          }
+        },
+        {
+          "name": "Read Conversation",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"conversation_id\": \"{{conversation_id}}\"\n}"
+            },
+            "url": {
+              "raw": "{{mock_base_url}}/api/v2/sellerchat/read_conversation?partner_id={{partner_id}}&timestamp={{timestamp}}&access_token={{access_token}}&shop_id={{shop_id}}&sign={{sign}}",
+              "host": ["{{mock_base_url}}"],
+              "path": ["api", "v2", "sellerchat", "read_conversation"],
+              "query": [
+                { "key": "partner_id", "value": "{{partner_id}}" },
+                { "key": "timestamp", "value": "{{timestamp}}" },
+                { "key": "access_token", "value": "{{access_token}}" },
+                { "key": "shop_id", "value": "{{shop_id}}" },
+                { "key": "sign", "value": "{{sign}}" }
+              ]
+            },
+            "description": "Đánh dấu đã đọc toàn bộ tin nhắn trong hội thoại.\n\nCác trường body:\n- conversation_id (string, bắt buộc): id hội thoại (= {{conversation_id}})."
+          }
+        }
+      ]
+    }
+  ]
+}
