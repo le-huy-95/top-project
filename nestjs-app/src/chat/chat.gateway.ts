@@ -13,8 +13,10 @@ import { Server, Socket } from 'socket.io';
 import { AuthService } from '../auth/auth.service';
 import { AuthUser } from '../auth/jwt-payload.interface';
 import {
+  CHAT_CONVERSATION_READ_EVENT,
   CHAT_CONVERSATION_UPDATED_EVENT,
   CHAT_NEW_MESSAGE_EVENT,
+  type ChatConversationReadPayload,
   type ChatConversationUpdatedPayload,
   type ChatNewMessagePayload,
 } from './chat.events';
@@ -57,6 +59,9 @@ export class ChatGateway
     private readonly shopeeClient: ShopeeClientService,
   ) {}
 
+  // Phòng chung cho tất cả người bán (partner) để nhận realtime của mọi shop.
+  private static readonly SELLERS_ROOM = 'sellers';
+
   private static room(externalId: string): string {
     return `user:${externalId}`;
   }
@@ -85,8 +90,12 @@ export class ChatGateway
 
     client.data.user = user;
     void client.join(ChatGateway.room(user.externalId));
-    if (user.accountType === 'seller' && user.shopId) {
-      void client.join(`shop:${user.shopId}`);
+    if (user.accountType === 'seller') {
+      // Partner quản lý nhiều shop -> vào phòng chung để nhận realtime mọi shop.
+      void client.join(ChatGateway.SELLERS_ROOM);
+      if (user.shopId) {
+        void client.join(`shop:${user.shopId}`);
+      }
     }
 
     this.logger.log(
@@ -117,9 +126,7 @@ export class ChatGateway
 
     const conversations =
       user.accountType === 'seller'
-        ? await this.chatService.listConversationsForSeller(
-            user.shopId ?? this.shopeeClient.shopId,
-          )
+        ? await this.chatService.listAllConversations()
         : await this.chatService.listConversationsForBuyer(user.externalId);
 
     return { ok: true, data: conversations };
@@ -172,14 +179,28 @@ export class ChatGateway
     }
 
     const updated = await this.chatService.markConversationRead(conversationId);
+
+    // Đẩy trạng thái đã đọc sang Shopee mock để người mua thấy "Đã xem".
+    // Chỉ áp dụng khi chính người bán đọc (buyer realtime nằm ở mock).
+    if (user.accountType === 'seller') {
+      void this.shopeeClient
+        .markConversationRead(conversationId, conversation.shopId)
+        .catch((error) => {
+          const message =
+            error instanceof Error ? error.message : String(error);
+          this.logger.warn(
+            `Không đồng bộ trạng thái đã đọc sang mock: ${message}`,
+          );
+        });
+    }
+
     return { ok: true, data: updated ?? conversation };
   }
 
   private canAccess(user: AuthUser, conversation: Conversation): boolean {
     if (user.accountType === 'seller') {
-      return (
-        conversation.shopId === (user.shopId ?? this.shopeeClient.shopId)
-      );
+      // Partner được phép truy cập hội thoại của mọi shop đã đồng bộ.
+      return true;
     }
     return (
       conversation.toId === user.externalId ||
@@ -195,6 +216,7 @@ export class ChatGateway
     this.server
       .to(ChatGateway.room(payload.toId))
       .to(ChatGateway.room(payload.fromId))
+      .to(ChatGateway.SELLERS_ROOM)
       .emit('new_message', payload);
   }
 
@@ -208,6 +230,24 @@ export class ChatGateway
       .to(ChatGateway.room(conversation.toId))
       .to(ChatGateway.room(conversation.fromId))
       .to(`shop:${conversation.shopId}`)
+      .to(ChatGateway.SELLERS_ROOM)
       .emit('conversation_updated', conversation);
+  }
+
+  @OnEvent(CHAT_CONVERSATION_READ_EVENT)
+  handleConversationRead(payload: ChatConversationReadPayload): void {
+    if (!this.server) {
+      return;
+    }
+    this.server
+      .to(ChatGateway.room(payload.toId))
+      .to(ChatGateway.room(payload.fromId))
+      .to(`shop:${payload.shopId}`)
+      .to(ChatGateway.SELLERS_ROOM)
+      .emit('conversation_read', {
+        conversation_id: payload.conversationId,
+        reader: payload.reader,
+        last_read_timestamp: payload.lastReadTimestamp,
+      });
   }
 }

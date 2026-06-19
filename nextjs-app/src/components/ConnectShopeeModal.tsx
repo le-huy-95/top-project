@@ -1,10 +1,7 @@
 'use client';
 
 import * as Dialog from '@radix-ui/react-dialog';
-import axios from 'axios';
-import { useState } from 'react';
-import { api, getErrorMessage } from '@/lib/api';
-import { MOCK_BASE_URL, SHOPEE_PARTNER_ID } from '@/lib/config';
+import { SHOPEE_REGIONS, useConnectShopee } from '@/hooks/useConnectShopee';
 import type { Account } from '@/lib/types';
 
 interface Props {
@@ -14,28 +11,9 @@ interface Props {
   onConnected: () => void;
 }
 
-interface MockLoginResponse {
-  error: string;
-  message: string;
-  response: {
-    shop_id: string;
-    access_token: string;
-    refresh_token: string;
-    expire_in: number;
-    partner_id: string;
-  };
-}
-
-const REGIONS = ['SG', 'VN', 'TH', 'MY', 'ID', 'PH', 'TW'];
-
 /**
- * Modal "Login to Authorize Shopee Openplatform APP" - dựng lại UI Shopee
- * ngay trong app người bán (Client Component).
- *
- * Luồng khi bấm Log In:
- *  1) Gọi Shopee mock POST /api/v2/auth/login -> nhận shop_id + access_token.
- *  2) Gọi nestjs-app POST /shopee/credentials (Bearer) để lưu uỷ quyền.
- *  3) Báo cho dashboard reload danh sách shop đã kết nối.
+ * Modal "Login to Authorize Shopee Openplatform APP" - dựng lại UI Shopee ngay
+ * trong app người bán. State + logic kết nối nằm trong hook useConnectShopee.
  */
 export default function ConnectShopeeModal({
   open,
@@ -43,50 +21,17 @@ export default function ConnectShopeeModal({
   account,
   onConnected,
 }: Props) {
-  const [region, setRegion] = useState('SG');
-  const [accountInput, setAccountInput] = useState('');
-  const [password, setPassword] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  async function handleLogin(e: React.FormEvent) {
-    e.preventDefault();
-    setError(null);
-    setLoading(true);
-    try {
-      const { data } = await axios.post<MockLoginResponse>(
-        `${MOCK_BASE_URL}/api/v2/auth/login`,
-        {
-          account: accountInput || 'shopee_seller_demo',
-          password: password || 'any_password',
-          partner_id: SHOPEE_PARTNER_ID,
-          region,
-        },
-        { headers: { 'Content-Type': 'application/json' } },
-      );
-
-      if (data.error) {
-        throw new Error(data.message || 'Đăng nhập Shopee thất bại');
-      }
-
-      const r = data.response;
-      await api.post('/shopee/credentials', {
-        userId: account.id,
-        shopId: r.shop_id,
-        accessToken: r.access_token,
-        refreshToken: r.refresh_token,
-        partnerId: r.partner_id,
-      });
-
-      setAccountInput('');
-      setPassword('');
-      onConnected();
-    } catch (err) {
-      setError(getErrorMessage(err, 'Không thể kết nối Shopee'));
-    } finally {
-      setLoading(false);
-    }
-  }
+  const {
+    region,
+    setRegion,
+    accountInput,
+    setAccountInput,
+    password,
+    setPassword,
+    loading,
+    error,
+    handleLogin,
+  } = useConnectShopee(account, onConnected);
 
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
@@ -113,7 +58,7 @@ export default function ConnectShopeeModal({
                 onChange={(e) => setRegion(e.target.value)}
                 className="w-20 rounded-md border border-slate-300 px-2 py-2.5 text-sm text-slate-700 outline-none focus:border-[#ee4d2d]"
               >
-                {REGIONS.map((r) => (
+                {SHOPEE_REGIONS.map((r) => (
                   <option key={r} value={r}>
                     {r}
                   </option>
@@ -123,6 +68,7 @@ export default function ConnectShopeeModal({
                 value={accountInput}
                 onChange={(e) => setAccountInput(e.target.value)}
                 placeholder="Email / Phone / Username"
+                required
                 className="flex-1 rounded-md border border-slate-300 px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-[#ee4d2d]"
               />
             </div>
@@ -132,6 +78,7 @@ export default function ConnectShopeeModal({
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Password"
+              required
               className="w-full rounded-md border border-slate-300 px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-[#ee4d2d]"
             />
 
@@ -170,7 +117,7 @@ export default function ConnectShopeeModal({
           </form>
 
           <p className="mt-4 text-center text-[11px] text-slate-400">
-            Demo: nhập bất kỳ tài khoản/mật khẩu nào để uỷ quyền shop mô phỏng.
+            Nhập đúng tài khoản (email) và mật khẩu Shopee đã đăng ký để uỷ quyền shop.
           </p>
         </Dialog.Content>
       </Dialog.Portal>

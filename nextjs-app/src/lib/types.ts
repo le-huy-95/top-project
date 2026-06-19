@@ -1,6 +1,6 @@
 export interface Account {
   id: string;
-  username: string;
+  email: string;
   externalId: string;
   accountType: 'seller' | 'buyer';
   shopId: string | null;
@@ -16,6 +16,7 @@ export interface AuthResult {
 export interface ShopeeCredentialView {
   id: string;
   shopId: string;
+  shopName: string;
   partnerId: string;
   connectedAt: string;
   updatedAt: string;
@@ -25,11 +26,14 @@ export interface Conversation {
   id: string;
   conversationId: string;
   shopId: string;
+  shopName: string;
   toId: string;
   fromId: string;
   lastMessageId: string;
   lastMessageContent: string;
   unreadCount: number;
+  buyerLastReadTimestamp: string;
+  sellerLastReadTimestamp: string;
   lastMessageTimestamp: string;
   createdAt: string;
   updatedAt: string;
@@ -62,6 +66,13 @@ export interface NewMessageEvent {
   content: Record<string, unknown>;
   timestamp: number;
   direction: MessageDirection;
+}
+
+/** Payload realtime conversation_read phát từ nestjs-app Socket.IO. */
+export interface ConversationReadEvent {
+  conversation_id: string;
+  reader: 'buyer' | 'seller';
+  last_read_timestamp: number;
 }
 
 /** Trích nội dung text hiển thị từ content của tin nhắn. */

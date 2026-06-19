@@ -15,6 +15,7 @@ import * as crypto from 'crypto';
 import type { Request, Response } from 'express';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 import { AuthUser } from '../auth/jwt-payload.interface';
+import { ShopeeClientService } from '../chat/shopee-client.service';
 import { SaveCredentialDto } from './dto/save-credential.dto';
 import { ShopeeCredentialService } from './shopee-credential.service';
 
@@ -25,6 +26,7 @@ export class ShopeeAuthController {
   constructor(
     private readonly credentialService: ShopeeCredentialService,
     private readonly configService: ConfigService,
+    private readonly shopeeClient: ShopeeClientService,
   ) {}
 
   private get partnerId(): string {
@@ -92,11 +94,31 @@ export class ShopeeAuthController {
       throw new BadRequestException('partner_id không khớp cấu hình server');
     }
 
+    // CHỈ cho phép liên kết khi tài khoản thực sự có shop. Trước đây endpoint
+    // tin tưởng hoàn toàn shop_id do client gửi nên tài khoản chưa có shop
+    // (shop_id rỗng/"undefined" hoặc không tồn tại) vẫn được import vào hệ
+    // thống. Ở đây ta kiểm tra shop_id phải hợp lệ và phải tồn tại thật trên
+    // Shopee (mock) trước khi lưu credential.
+    const shopId = String(dto.shopId ?? '').trim();
+    if (!shopId || !/^[0-9]+$/.test(shopId)) {
+      throw new BadRequestException(
+        'Tài khoản chưa có shop. Vui lòng tạo shop trước khi liên kết.',
+      );
+    }
+
+    const shopExists = await this.shopExistsOnShopee(shopId);
+    if (!shopExists) {
+      throw new BadRequestException(
+        'Tài khoản chưa có shop. Vui lòng tạo shop trước khi liên kết.',
+      );
+    }
+
     const credential = await this.credentialService.upsert({
       userId: dto.userId,
       partnerId: this.partnerId,
       partnerKey: this.partnerKey,
-      shopId: dto.shopId,
+      shopId,
+      shopName: dto.shopName?.trim() || `Shop ${shopId}`,
       accessToken: dto.accessToken,
       refreshToken: dto.refreshToken,
     });
@@ -108,8 +130,24 @@ export class ShopeeAuthController {
         userId: credential.userId,
         partnerId: credential.partnerId,
         shopId: credential.shopId,
+        shopName: credential.shopName,
       },
     };
+  }
+
+  /**
+   * Kiểm tra shop_id có thật sự tồn tại trên Shopee (mock) hay không bằng cách
+   * đối chiếu với danh sách shop mà partner được phép truy cập. Nếu không gọi
+   * được Shopee thì coi như không xác thực được shop -> trả false để chặn import
+   * (an toàn hơn là cho qua một shop không kiểm chứng).
+   */
+  private async shopExistsOnShopee(shopId: string): Promise<boolean> {
+    try {
+      const shops = await this.shopeeClient.getShopList();
+      return shops.some((shop) => String(shop.shop_id) === shopId);
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -124,6 +162,7 @@ export class ShopeeAuthController {
     return credentials.map((c) => ({
       id: c.id,
       shopId: c.shopId,
+      shopName: c.shopName || `Shop ${c.shopId}`,
       partnerId: c.partnerId,
       connectedAt: c.createdAt,
       updatedAt: c.updatedAt,

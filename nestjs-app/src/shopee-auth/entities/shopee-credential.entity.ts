@@ -13,7 +13,8 @@ import {
  * hoàn tất luồng uỷ quyền (Authorization URL -> login -> lưu token).
  */
 @Entity('shopee_credentials')
-@Index(['userId'], { unique: true })
+// Mỗi user có thể kết nối nhiều shop; chỉ chặn trùng cùng một shop của user.
+@Index(['userId', 'shopId'], { unique: true })
 export class ShopeeCredential {
   @PrimaryGeneratedColumn('uuid')
   id: string;
@@ -30,6 +31,10 @@ export class ShopeeCredential {
 
   @Column({ name: 'shop_id', type: 'bigint' })
   shopId: string;
+
+  // Tên shop hiển thị (lấy từ luồng login Shopee). Có thể trống với dữ liệu cũ.
+  @Column({ name: 'shop_name', type: 'varchar', default: '' })
+  shopName: string;
 
   @Column({ name: 'access_token', type: 'text' })
   accessToken: string;

@@ -8,7 +8,10 @@ import {
   Query,
 } from '@nestjs/common';
 import { BuyerLoginDto } from './dto/buyer-login.dto';
+import { BuyerReadDto } from './dto/buyer-read.dto';
 import { BuyerSendDto } from './dto/buyer-send.dto';
+import { CreateShopDto } from './dto/create-shop.dto';
+import { StartConversationDto } from './dto/start-conversation.dto';
 import { BuyerService } from './buyer.service';
 
 /**
@@ -57,5 +60,59 @@ export class BuyerController {
       dto.content,
     );
     return { error: '', message: '', response: message };
+  }
+
+  /** Người mua đánh dấu đã đọc hội thoại (recibo de leitura "Đã xem"). */
+  @Post('conversations/read')
+  @HttpCode(200)
+  async read(@Body() dto: BuyerReadDto) {
+    const result = await this.buyerService.markRead(
+      dto.buyerId,
+      dto.conversationId,
+    );
+    return { error: '', message: '', response: result };
+  }
+
+  /**
+   * Danh sách shop. Mặc định trả về các shop KHÔNG phải của người mua hiện tại
+   * (để nhắn tin). Truyền scope=all để lấy TẤT CẢ shop kèm cờ is_mine.
+   */
+  @Get('shops')
+  async shops(
+    @Query('buyer_id') buyerId: string,
+    @Query('scope') scope?: string,
+  ) {
+    if (!buyerId) {
+      throw new BadRequestException('Thiếu buyer_id');
+    }
+    const list =
+      scope === 'all'
+        ? await this.buyerService.listShops(buyerId)
+        : await this.buyerService.listOtherShops(buyerId);
+    return { error: '', message: '', response: { shop_list: list } };
+  }
+
+  /** Tạo shop mới do người mua khởi tạo. */
+  @Post('shops')
+  @HttpCode(201)
+  async createShop(@Body() dto: CreateShopDto) {
+    const shop = await this.buyerService.createShop(
+      dto.buyerId,
+      dto.shopName,
+      dto.description,
+      dto.logoUrl,
+    );
+    return { error: '', message: '', response: shop };
+  }
+
+  /** Bắt đầu (hoặc lấy lại) hội thoại với một shop. */
+  @Post('conversations')
+  @HttpCode(200)
+  async startConversation(@Body() dto: StartConversationDto) {
+    const conversation = await this.buyerService.startConversation(
+      dto.buyerId,
+      dto.shopId,
+    );
+    return { error: '', message: '', response: conversation };
   }
 }

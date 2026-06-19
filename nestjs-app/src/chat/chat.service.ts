@@ -3,8 +3,10 @@ import { EventEmitter2 } from '@nestjs/event-emitter';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import {
+  CHAT_CONVERSATION_READ_EVENT,
   CHAT_CONVERSATION_UPDATED_EVENT,
   CHAT_NEW_MESSAGE_EVENT,
+  ChatConversationReadPayload,
   ChatConversationUpdatedPayload,
   ChatNewMessagePayload,
 } from './chat.events';
@@ -128,8 +130,13 @@ export class ChatService {
       input.content ?? {},
     );
     conversation.lastMessageTimestamp = String(input.timestamp);
+    // Chỉ tin nhắn của người khác ('in' = từ buyer) mà mình chưa đọc mới báo đỏ.
+    // Tin do chính seller gửi ('out') nghĩa là mình đang xem hội thoại -> coi như đã
+    // đọc hết và xoá badge, tránh tự báo đỏ trên tin nhắn của chính mình.
     if (direction === 'in') {
       conversation.unreadCount += 1;
+    } else {
+      conversation.unreadCount = 0;
     }
     return this.conversationRepository.save(conversation);
   }
@@ -137,6 +144,7 @@ export class ChatService {
   async upsertConversationFromShopee(
     shopId: string,
     item: ShopeeConversationItem,
+    shopName?: string,
   ): Promise<void> {
     let conversation = await this.conversationRepository.findOne({
       where: { conversationId: item.conversation_id },
@@ -147,11 +155,24 @@ export class ChatService {
       });
     }
     conversation.shopId = shopId;
+    if (shopName) {
+      conversation.shopName = shopName;
+    }
     conversation.fromId = item.from_id;
     conversation.toId = item.to_id;
     conversation.lastMessageId = item.last_message_id;
     conversation.lastMessageContent = item.last_message_content;
     conversation.unreadCount = item.unread_count;
+    if (item.buyer_last_read_timestamp !== undefined) {
+      conversation.buyerLastReadTimestamp = String(
+        item.buyer_last_read_timestamp,
+      );
+    }
+    if (item.seller_last_read_timestamp !== undefined) {
+      conversation.sellerLastReadTimestamp = String(
+        item.seller_last_read_timestamp,
+      );
+    }
     conversation.lastMessageTimestamp = String(item.last_message_timestamp);
     await this.conversationRepository.save(conversation);
   }
@@ -159,6 +180,16 @@ export class ChatService {
   listConversationsForSeller(shopId: string): Promise<Conversation[]> {
     return this.conversationRepository.find({
       where: { shopId },
+      order: { lastMessageTimestamp: 'DESC' },
+    });
+  }
+
+  /**
+   * Liệt kê hội thoại của TẤT CẢ shop đã đồng bộ (partner quản lý nhiều shop).
+   * Dùng cho người bán để thấy toàn bộ hội thoại thực tế từ Shopee mock.
+   */
+  listAllConversations(): Promise<Conversation[]> {
+    return this.conversationRepository.find({
       order: { lastMessageTimestamp: 'DESC' },
     });
   }
@@ -194,13 +225,54 @@ export class ChatService {
     if (!conversation) {
       return null;
     }
-    if (conversation.unreadCount !== 0) {
-      conversation.unreadCount = 0;
-      await this.conversationRepository.save(conversation);
-    }
+    const now = Math.floor(Date.now() / 1000);
+    conversation.unreadCount = 0;
+    conversation.sellerLastReadTimestamp = String(now);
+    await this.conversationRepository.save(conversation);
+
     this.eventEmitter.emit(CHAT_CONVERSATION_UPDATED_EVENT, {
       conversation,
     } satisfies ChatConversationUpdatedPayload);
+    this.emitReadEvent(conversation, 'seller', now);
     return conversation;
+  }
+
+  /**
+   * Áp dụng sự kiện "đã đọc" nhận từ Shopee mock (webhook code=5). Cập nhật
+   * mốc đọc tương ứng rồi phát realtime để dashboard người bán hiển thị "Đã xem".
+   */
+  async applyRemoteRead(
+    conversationId: string,
+    reader: 'buyer' | 'seller',
+    lastReadTimestamp: number,
+  ): Promise<void> {
+    const conversation = await this.getConversation(conversationId);
+    if (!conversation) {
+      return;
+    }
+
+    if (reader === 'buyer') {
+      conversation.buyerLastReadTimestamp = String(lastReadTimestamp);
+    } else {
+      conversation.sellerLastReadTimestamp = String(lastReadTimestamp);
+    }
+    await this.conversationRepository.save(conversation);
+
+    this.emitReadEvent(conversation, reader, lastReadTimestamp);
+  }
+
+  private emitReadEvent(
+    conversation: Conversation,
+    reader: 'buyer' | 'seller',
+    lastReadTimestamp: number,
+  ): void {
+    this.eventEmitter.emit(CHAT_CONVERSATION_READ_EVENT, {
+      conversationId: conversation.conversationId,
+      shopId: conversation.shopId,
+      toId: conversation.toId,
+      fromId: conversation.fromId,
+      reader,
+      lastReadTimestamp,
+    } satisfies ChatConversationReadPayload);
   }
 }

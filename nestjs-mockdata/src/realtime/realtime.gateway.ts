@@ -22,6 +22,13 @@ export interface RealtimeMessagePayload {
   timestamp: number;
 }
 
+/** Payload báo "đã đọc" của một phía trong hội thoại (recibo de leitura). */
+export interface RealtimeReadPayload {
+  conversation_id: string;
+  reader: 'buyer' | 'seller';
+  last_read_timestamp: number;
+}
+
 /**
  * Gateway realtime cho cả NGƯỜI MUA và NGƯỜI BÁN (mô phỏng Shopee app).
  *
@@ -155,5 +162,29 @@ export class RealtimeGateway
       .to(RealtimeGateway.buyerRoom(buyerId))
       .to(RealtimeGateway.shopRoom(shopId))
       .emit('new_message', payload);
+  }
+
+  /**
+   * Phát sự kiện "đã đọc" tới cả hai phía của hội thoại để client cập nhật
+   * trạng thái "Đã xem" realtime.
+   *
+   * @param buyerId  người mua của hội thoại (giữ tương thích room buyer cũ).
+   * @param sellerId người bán của hội thoại.
+   */
+  emitConversationRead(
+    buyerId: string,
+    sellerId: string,
+    shopId: string,
+    payload: RealtimeReadPayload,
+  ): void {
+    if (!this.server) {
+      return;
+    }
+    this.server
+      .to(RealtimeGateway.userRoom(buyerId))
+      .to(RealtimeGateway.userRoom(sellerId))
+      .to(RealtimeGateway.buyerRoom(buyerId))
+      .to(RealtimeGateway.shopRoom(shopId))
+      .emit('conversation_read', payload);
   }
 }

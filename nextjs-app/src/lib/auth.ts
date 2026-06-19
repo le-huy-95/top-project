@@ -45,10 +45,48 @@ export function updateTokens(accessToken: string, refreshToken: string) {
   setCookie(REFRESH_COOKIE, refreshToken);
 }
 
+/**
+ * Xoá toàn bộ cookie hiện có (kể cả các cookie ngoài phiên đăng nhập) bằng cách
+ * duyệt qua document.cookie. Thử xoá ở nhiều biến thể path để chắc chắn quét hết.
+ */
+function clearAllCookies() {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  const cookies = document.cookie.split('; ');
+  for (const cookie of cookies) {
+    const name = cookie.split('=')[0]?.trim();
+    if (!name) {
+      continue;
+    }
+    document.cookie = `${name}=; path=/; max-age=0; samesite=lax`;
+    document.cookie = `${name}=; path=/; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+    document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT`;
+  }
+}
+
+/**
+ * Đăng xuất: xoá SẠCH mọi dữ liệu lưu phía client (cookie phiên + tất cả cookie,
+ * localStorage và sessionStorage) để không còn dấu vết tài khoản trên trình duyệt.
+ */
 export function clearSession() {
   deleteCookie(TOKEN_COOKIE);
   deleteCookie(REFRESH_COOKIE);
   deleteCookie(ACCOUNT_COOKIE);
+  clearAllCookies();
+
+  if (typeof window !== 'undefined') {
+    try {
+      window.localStorage.clear();
+    } catch {
+      // bỏ qua nếu trình duyệt chặn truy cập localStorage
+    }
+    try {
+      window.sessionStorage.clear();
+    } catch {
+      // bỏ qua nếu trình duyệt chặn truy cập sessionStorage
+    }
+  }
 }
 
 export function getToken(): string | null {

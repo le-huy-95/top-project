@@ -14,6 +14,11 @@ export class SaveCredentialDto {
   @MinLength(1)
   shopId: string;
 
+  // Tên shop hiển thị; tuỳ chọn để tương thích payload cũ.
+  @IsOptional()
+  @IsString()
+  shopName?: string;
+
   @IsString()
   @MinLength(1)
   accessToken: string;

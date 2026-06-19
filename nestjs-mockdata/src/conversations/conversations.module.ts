@@ -4,7 +4,6 @@ import { PushModule } from '../push/push.module';
 import { RealtimeModule } from '../realtime/realtime.module';
 import { ShopeeModule } from '../shopee/shopee.module';
 import { ConversationsController } from './conversations.controller';
-import { ConversationsSeedService } from './conversations-seed.service';
 import { ConversationsService } from './conversations.service';
 import { MessagesService } from './messages.service';
 import { Conversation } from './entities/conversation.entity';
@@ -20,7 +19,7 @@ import { Shop } from './entities/shop.entity';
     RealtimeModule,
   ],
   controllers: [ConversationsController],
-  providers: [ConversationsService, MessagesService, ConversationsSeedService],
+  providers: [ConversationsService, MessagesService],
   exports: [ConversationsService, MessagesService, TypeOrmModule],
 })
 export class ConversationsModule {}

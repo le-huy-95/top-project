@@ -10,7 +10,16 @@ export interface ShopeeConversationItem {
   last_message_id: string;
   last_message_content: string;
   unread_count: number;
+  buyer_last_read_timestamp?: number;
+  seller_last_read_timestamp?: number;
   last_message_timestamp: number;
+}
+
+export interface ShopeeShopItem {
+  shop_id: string;
+  shop_name: string;
+  region: string;
+  status: string;
 }
 
 interface ShopeeEnvelope<T> {
@@ -63,10 +72,20 @@ export class ShopeeClientService {
     path: string,
     body: Record<string, unknown>,
     timestamp: number,
+    shopId: string,
   ): string {
-    const baseString = `${this.partnerId}${path}${timestamp}${this.accessToken}${this.shopId}${JSON.stringify(
+    const baseString = `${this.partnerId}${path}${timestamp}${this.accessToken}${shopId}${JSON.stringify(
       body,
     )}`;
+    return crypto
+      .createHmac('sha256', this.partnerKey)
+      .update(baseString)
+      .digest('hex');
+  }
+
+  /** Ký public (partner_id + path + timestamp) cho API cấp partner. */
+  private publicSign(path: string, timestamp: number): string {
+    const baseString = `${this.partnerId}${path}${timestamp}`;
     return crypto
       .createHmac('sha256', this.partnerKey)
       .update(baseString)
@@ -76,9 +95,10 @@ export class ShopeeClientService {
   private async call<T>(
     path: string,
     body: Record<string, unknown>,
+    shopId: string = this.shopId,
   ): Promise<T> {
     const timestamp = Math.floor(Date.now() / 1000);
-    const sign = this.sign(path, body, timestamp);
+    const sign = this.sign(path, body, timestamp, shopId);
     const url = `${this.baseUrl}${path}`;
 
     const { data } = await axios.post<ShopeeEnvelope<T>>(url, body, {
@@ -86,7 +106,7 @@ export class ShopeeClientService {
         partner_id: this.partnerId,
         timestamp,
         access_token: this.accessToken,
-        shop_id: this.shopId,
+        shop_id: shopId,
         sign,
       },
       headers: { 'Content-Type': 'application/json' },
@@ -98,7 +118,26 @@ export class ShopeeClientService {
     return data.response;
   }
 
+  /** Lấy danh sách tất cả shop mà partner được phép truy cập. */
+  async getShopList(): Promise<ShopeeShopItem[]> {
+    const path = '/api/v2/sellerchat/get_shop_list';
+    const timestamp = Math.floor(Date.now() / 1000);
+    const sign = this.publicSign(path, timestamp);
+
+    const { data } = await axios.get<ShopeeEnvelope<{
+      shop_list: ShopeeShopItem[];
+    }>>(`${this.baseUrl}${path}`, {
+      params: { partner_id: this.partnerId, timestamp, sign },
+    });
+
+    if (data.error) {
+      throw new Error(`Shopee mock error: ${data.error} ${data.message}`);
+    }
+    return data.response?.shop_list ?? [];
+  }
+
   async getConversationList(
+    shopId: string = this.shopId,
     pageSize = 50,
     cursor?: string,
   ): Promise<{
@@ -110,30 +149,59 @@ export class ShopeeClientService {
     if (cursor) {
       body.cursor = cursor;
     }
-    return this.call('/api/v2/sellerchat/get_conversation_list', body);
+    return this.call(
+      '/api/v2/sellerchat/get_conversation_list',
+      body,
+      shopId,
+    );
   }
 
   async sendMessage(
     conversationId: string,
     messageType: string,
     content: Record<string, unknown>,
+    shopId: string = this.shopId,
   ): Promise<{ message_id: string; to_id: string; timestamp: number }> {
-    return this.call('/api/v2/sellerchat/send_message', {
-      conversation_id: conversationId,
-      message_type: messageType,
-      content,
-    });
+    return this.call(
+      '/api/v2/sellerchat/send_message',
+      {
+        conversation_id: conversationId,
+        message_type: messageType,
+        content,
+      },
+      shopId,
+    );
   }
 
   async simulateIncoming(
     conversationId: string,
     messageType: string,
     content: Record<string, unknown>,
+    shopId: string = this.shopId,
   ): Promise<{ message_id: string; to_id: string; timestamp: number }> {
-    return this.call('/api/v2/sellerchat/simulate_incoming', {
-      conversation_id: conversationId,
-      message_type: messageType,
-      content,
-    });
+    return this.call(
+      '/api/v2/sellerchat/simulate_incoming',
+      {
+        conversation_id: conversationId,
+        message_type: messageType,
+        content,
+      },
+      shopId,
+    );
+  }
+
+  /**
+   * Báo cho Shopee mock rằng người bán đã đọc hội thoại. Mock sẽ cập nhật
+   * seller_last_read_timestamp và phát realtime "Đã xem" xuống người mua.
+   */
+  async markConversationRead(
+    conversationId: string,
+    shopId: string = this.shopId,
+  ): Promise<{ conversation_id: string; unread_count: number }> {
+    return this.call(
+      '/api/v2/sellerchat/read_conversation',
+      { conversation_id: conversationId },
+      shopId,
+    );
   }
 }

@@ -1,10 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { useCallback, useEffect, useState } from 'react';
 import ConnectShopeeModal from '@/components/ConnectShopeeModal';
-import { api } from '@/lib/api';
-import { clearSession } from '@/lib/auth';
+import { useIntegrationDashboard } from '@/hooks/useIntegrationDashboard';
 import type { Account, ShopeeCredentialView } from '@/lib/types';
 
 interface Props {
@@ -16,36 +14,16 @@ export default function IntegrationDashboard({
   account,
   initialCredentials,
 }: Props) {
-  const [credentials, setCredentials] =
-    useState<ShopeeCredentialView[]>(initialCredentials);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [logoutOpen, setLogoutOpen] = useState(false);
-
-  const reload = useCallback(async () => {
-    try {
-      const { data } = await api.get<ShopeeCredentialView[]>(
-        '/shopee/credentials',
-      );
-      setCredentials(data);
-    } catch {
-      // giữ nguyên danh sách cũ nếu lỗi mạng
-    }
-  }, []);
-
-  // Đồng bộ lại sau khi mount (phòng khi SSR không có token vì cookie set ở client).
-  useEffect(() => {
-    if (initialCredentials.length === 0) {
-      void reload();
-    }
-  }, [initialCredentials.length, reload]);
-
-  function handleLogout() {
-    clearSession();
-    // Hard navigation để xoá hẳn state phía server và đảm bảo về màn đăng nhập.
-    window.location.assign('/login');
-  }
-
-  const connectedCount = credentials.length;
+  const {
+    credentials,
+    connectedCount,
+    modalOpen,
+    setModalOpen,
+    logoutOpen,
+    setLogoutOpen,
+    reload,
+    handleLogout,
+  } = useIntegrationDashboard(initialCredentials);
 
   return (
     <div className="mx-auto w-full max-w-6xl px-6 py-8">
@@ -72,12 +50,6 @@ export default function IntegrationDashboard({
         </div>
 
         <div className="flex items-center gap-3">
-          <Link
-            href="/chat"
-            className="rounded-xl bg-blue-600 px-4 py-2 text-sm font-semibold text-white shadow transition hover:bg-blue-700"
-          >
-            Vào trò chuyện
-          </Link>
           <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-3 py-1.5">
             <div className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-200 text-xs font-semibold text-slate-600">
               {account.displayName.charAt(0).toUpperCase()}
@@ -111,84 +83,93 @@ export default function IntegrationDashboard({
         <StatCard label="Đang hoạt động" value={connectedCount} tone="green" />
       </div>
 
-      {/* Shopee integration card */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
-        <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
-          <div className="mb-4 flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-orange-50">
-              <span className="text-xl">🛒</span>
-            </div>
-            <div>
-              <h3 className="font-semibold text-slate-800">Shopee</h3>
-              <p className="text-xs text-slate-500">
-                {connectedCount > 0
-                  ? `Đã kết nối ${connectedCount} tài khoản`
-                  : 'Chưa kết nối'}
-              </p>
-            </div>
-          </div>
+      {/* Section title */}
+      <div className="mb-4 flex items-center gap-2">
+        <span className="text-xl">🛒</span>
+        <h2 className="text-lg font-semibold text-slate-800">Shopee</h2>
+        <span className="rounded-full bg-orange-50 px-2 py-0.5 text-xs font-medium text-orange-600">
+          {connectedCount > 0
+            ? `${connectedCount} shop đã kết nối`
+            : 'Chưa kết nối'}
+        </span>
+        <button
+          type="button"
+          onClick={() => setModalOpen(true)}
+          className="ml-auto flex items-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-red-500 px-4 py-2 text-sm font-semibold text-white shadow transition hover:from-orange-600 hover:to-red-600"
+        >
+          <span className="text-base font-bold leading-none">+</span>
+          {connectedCount > 0 ? 'Thêm kết nối Shopee' : 'Kết nối Shopee'}
+        </button>
+      </div>
 
-          {connectedCount === 0 ? (
-            <div className="flex flex-col items-center gap-2 rounded-xl border border-dashed border-slate-200 py-8 text-center">
-              <div className="flex h-9 w-9 items-center justify-center rounded-full bg-slate-100 text-slate-400">
-                ⚡
-              </div>
-              <p className="text-sm font-medium text-slate-600">
-                Chưa có tài khoản nào
-              </p>
-              <p className="text-xs text-slate-400">
-                Hãy kết nối tài khoản để bắt đầu
-              </p>
-            </div>
-          ) : (
-            <ul className="mb-3 space-y-2">
-              {credentials.map((c) => (
-                <li
-                  key={c.id}
-                  className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50 px-3 py-2.5"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-8 w-8 items-center justify-center rounded-full bg-orange-100 text-sm">
-                      🏪
-                    </span>
-                    <div>
-                      <p className="text-sm font-medium text-slate-700">
-                        Shop {c.shopId}
-                      </p>
-                      <p className="text-[11px] text-slate-400">
-                        Partner {c.partnerId}
-                      </p>
-                    </div>
-                  </div>
-                  <span className="flex items-center gap-1 text-xs font-medium text-green-600">
-                    <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
-                    Hoạt động
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-
+      {/* Mỗi shop là một ô riêng */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {connectedCount === 0 && (
           <button
+            type="button"
             onClick={() => setModalOpen(true)}
-            className="mt-2 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-orange-500 to-red-500 py-2.5 text-sm font-semibold text-white shadow transition hover:opacity-90"
+            className="flex min-h-[180px] flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-slate-200 bg-white/50 p-5 text-center transition hover:border-orange-300 hover:bg-orange-50/50 sm:col-span-2 lg:col-span-3"
           >
-            <span className="text-base leading-none">+</span>
-            {connectedCount > 0 ? 'Thêm kết nối Shopee' : 'Kết nối Shopee'}
+            <span className="flex h-11 w-11 items-center justify-center rounded-full bg-gradient-to-r from-orange-500 to-red-500 text-xl font-bold text-white shadow">
+              +
+            </span>
+            <p className="text-sm font-semibold text-slate-700">
+              Kết nối Shopee
+            </p>
+            <p className="text-xs text-slate-400">
+              Hãy kết nối shop để bắt đầu
+            </p>
           </button>
-        </div>
+        )}
+        {credentials.map((c) => (
+          <div
+            key={c.id}
+            className="flex flex-col rounded-2xl border border-slate-200 bg-white p-5 shadow-sm transition hover:shadow-md"
+          >
+            <div className="mb-4 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="flex h-11 w-11 items-center justify-center rounded-xl bg-orange-100 text-xl">
+                  🏪
+                </span>
+                <div>
+                  <h3 className="font-semibold text-slate-800">
+                    {c.shopName || `Shop ${c.shopId}`}
+                  </h3>
+                  <p className="text-xs text-slate-400">ID {c.shopId}</p>
+                </div>
+              </div>
+              <span className="flex items-center gap-1 whitespace-nowrap text-xs font-medium text-green-600">
+                <span className="h-1.5 w-1.5 rounded-full bg-green-500" />
+                Hoạt động
+              </span>
+            </div>
 
-        {/* Placeholder hint cột phải để bố cục giống ảnh */}
-        <div className="hidden rounded-2xl border border-dashed border-slate-200 bg-white/50 p-5 lg:flex lg:items-center lg:justify-center">
-          <p className="text-center text-sm text-slate-400">
-            Chỉ tích hợp Shopee trong phiên bản này.
-          </p>
-        </div>
-        <div className="hidden rounded-2xl border border-dashed border-slate-200 bg-white/50 p-5 lg:flex lg:items-center lg:justify-center">
-          <p className="text-center text-sm text-slate-400">
-            Nhấn “Thêm kết nối Shopee” để nối nhiều shop.
-          </p>
-        </div>
+            <dl className="mb-4 space-y-1.5 text-xs">
+              <div className="flex justify-between">
+                <dt className="text-slate-400">Shop ID</dt>
+                <dd className="font-medium text-slate-600">{c.shopId}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-400">Partner ID</dt>
+                <dd className="font-medium text-slate-600">{c.partnerId}</dd>
+              </div>
+              <div className="flex justify-between">
+                <dt className="text-slate-400">Kết nối</dt>
+                <dd className="font-medium text-slate-600">
+                  {new Date(c.connectedAt).toLocaleDateString('vi-VN')}
+                </dd>
+              </div>
+            </dl>
+
+            <Link
+              href={`/chat?shopId=${encodeURIComponent(c.shopId)}`}
+              prefetch={false}
+              className="mt-auto flex items-center justify-center gap-2 rounded-xl border border-blue-200 bg-blue-50 py-2 text-sm font-semibold text-blue-600 transition hover:bg-blue-100"
+            >
+              Vào trò chuyện
+            </Link>
+          </div>
+        ))}
       </div>
 
       <ConnectShopeeModal

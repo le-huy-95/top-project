@@ -12,11 +12,19 @@ export interface NewMessageEventData {
   timestamp: number;
 }
 
+export interface ReadEventData {
+  conversation_id: string;
+  reader: 'buyer' | 'seller';
+  last_read_timestamp: number;
+}
+
 /**
  * Mã sự kiện push (mô phỏng "Push Mechanism" của Shopee Open Platform).
  * 4 = tin nhắn chat mới.
+ * 5 = hội thoại được đánh dấu đã đọc (recibo de leitura).
  */
 export const PUSH_CODE_NEW_MESSAGE = 4;
+export const PUSH_CODE_CONVERSATION_READ = 5;
 
 /**
  * Webchat Push: khi có tin nhắn mới, ký HMAC và POST callback tới ISV
@@ -63,6 +71,36 @@ export class PushService {
     const payload = {
       shop_id: Number(shopId),
       code: PUSH_CODE_NEW_MESSAGE,
+      timestamp,
+      data,
+      sign,
+    };
+
+    await this.deliver(payload);
+  }
+
+  /**
+   * Webchat Push (code=5): báo cho ISV (nestjs-app) rằng một phía đã đọc hội
+   * thoại, để phía người bán cập nhật trạng thái "Đã xem" realtime.
+   */
+  async pushConversationRead(
+    shopId: string,
+    data: ReadEventData,
+  ): Promise<void> {
+    if (!this.enabled) {
+      return;
+    }
+
+    const timestamp = Math.floor(Date.now() / 1000);
+    const sign = this.shopeeSignService.generatePushSign(
+      shopId,
+      timestamp,
+      data as unknown as Record<string, unknown>,
+    );
+
+    const payload = {
+      shop_id: Number(shopId),
+      code: PUSH_CODE_CONVERSATION_READ,
       timestamp,
       data,
       sign,

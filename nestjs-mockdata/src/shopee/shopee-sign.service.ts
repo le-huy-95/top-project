@@ -44,6 +44,19 @@ export class ShopeeSignService {
       .digest('hex');
   }
 
+  /** Xác minh chữ ký public (partner_id + path + timestamp). */
+  verifyPublicSign(path: string, timestamp: number, sign: string): boolean {
+    const expected = this.generatePublicSign(path, timestamp);
+    const expectedBuffer = Buffer.from(expected, 'hex');
+    const signBuffer = Buffer.from(sign, 'hex');
+
+    if (expectedBuffer.length !== signBuffer.length) {
+      return false;
+    }
+
+    return crypto.timingSafeEqual(expectedBuffer, signBuffer);
+  }
+
   /**
    * Ký cho cơ chế Webchat Push (HTTP POST callback tới ISV).
    * baseString = partner_id + shop_id + timestamp + JSON.stringify(data)

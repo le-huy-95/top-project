@@ -22,8 +22,8 @@ export class Account {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Column({ name: 'username', unique: true })
-  username: string;
+  @Column({ name: 'email', unique: true })
+  email: string;
 
   @Column({ name: 'password_hash' })
   passwordHash: string;

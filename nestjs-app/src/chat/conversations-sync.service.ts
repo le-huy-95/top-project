@@ -31,20 +31,56 @@ export class ConversationsSyncService implements OnModuleInit {
   }
 
   async syncAll(): Promise<number> {
-    const shopId = this.shopeeClient.shopId;
-    let cursor: string | undefined;
+    const shops = await this.resolveShops();
     let total = 0;
 
-    do {
-      const page = await this.shopeeClient.getConversationList(50, cursor);
-      for (const item of page.conversation_list) {
-        await this.chatService.upsertConversationFromShopee(shopId, item);
-        total += 1;
-      }
-      cursor = page.is_more ? page.next_cursor : undefined;
-    } while (cursor);
+    for (const shop of shops) {
+      let cursor: string | undefined;
+      do {
+        const page = await this.shopeeClient.getConversationList(
+          shop.shopId,
+          50,
+          cursor,
+        );
+        for (const item of page.conversation_list) {
+          await this.chatService.upsertConversationFromShopee(
+            shop.shopId,
+            item,
+            shop.shopName,
+          );
+          total += 1;
+        }
+        cursor = page.is_more ? page.next_cursor : undefined;
+      } while (cursor);
+    }
 
-    this.logger.log(`Đồng bộ ${total} conversation từ Shopee mock`);
+    this.logger.log(
+      `Đồng bộ ${total} conversation từ ${shops.length} shop (Shopee mock)`,
+    );
     return total;
+  }
+
+  /**
+   * Lấy danh sách shop cần đồng bộ. Ưu tiên hỏi Shopee mock tất cả shop của
+   * partner; nếu lỗi thì rơi về shop mặc định trong cấu hình.
+   */
+  private async resolveShops(): Promise<
+    { shopId: string; shopName?: string }[]
+  > {
+    try {
+      const shops = await this.shopeeClient.getShopList();
+      const mapped = shops
+        .filter((s) => Boolean(s.shop_id))
+        .map((s) => ({ shopId: String(s.shop_id), shopName: s.shop_name }));
+      if (mapped.length > 0) {
+        return mapped;
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      this.logger.warn(
+        `Không lấy được danh sách shop, dùng shop mặc định: ${message}`,
+      );
+    }
+    return [{ shopId: this.shopeeClient.shopId }];
   }
 }

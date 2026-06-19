@@ -1,9 +1,9 @@
-import { IsIn, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsEmail, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
 import type { AccountType } from '../../accounts/entities/account.entity';
 
 export class RegisterDto {
-  @IsString()
-  username: string;
+  @IsEmail()
+  email: string;
 
   @IsString()
   @MinLength(6)

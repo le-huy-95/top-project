@@ -19,3 +19,14 @@ export const CHAT_CONVERSATION_UPDATED_EVENT = 'chat.conversation_updated';
 export interface ChatConversationUpdatedPayload {
   conversation: Conversation;
 }
+
+export const CHAT_CONVERSATION_READ_EVENT = 'chat.conversation_read';
+
+export interface ChatConversationReadPayload {
+  conversationId: string;
+  shopId: string;
+  toId: string;
+  fromId: string;
+  reader: 'buyer' | 'seller';
+  lastReadTimestamp: number;
+}

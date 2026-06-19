@@ -10,19 +10,30 @@ import {
 import { ChatService } from './chat.service';
 import { PushSignService } from './push-sign.service';
 
+const PUSH_CODE_NEW_MESSAGE = 4;
+const PUSH_CODE_CONVERSATION_READ = 5;
+
+interface PushMessageData {
+  conversation_id: string;
+  message_id: string;
+  from_id: string;
+  to_id: string;
+  message_type: string;
+  content: Record<string, unknown>;
+  timestamp: number;
+}
+
+interface PushReadData {
+  conversation_id: string;
+  reader: 'buyer' | 'seller';
+  last_read_timestamp: number;
+}
+
 interface PushBody {
   shop_id: number | string;
   code: number;
   timestamp: number;
-  data: {
-    conversation_id: string;
-    message_id: string;
-    from_id: string;
-    to_id: string;
-    message_type: string;
-    content: Record<string, unknown>;
-    timestamp: number;
-  };
+  data: PushMessageData | PushReadData;
   sign: string;
 }
 
@@ -53,9 +64,27 @@ export class WebhookController {
       throw new UnauthorizedException('Invalid push signature');
     }
 
-    const result = await this.chatService.ingestPushMessage(shopId, body.data);
+    // code=5: sự kiện "đã đọc" (recibo de leitura), không phải tin nhắn mới.
+    if (body.code === PUSH_CODE_CONVERSATION_READ) {
+      const readData = body.data as PushReadData;
+      await this.chatService.applyRemoteRead(
+        readData.conversation_id,
+        readData.reader,
+        readData.last_read_timestamp,
+      );
+      this.logger.log(
+        `Push read conv=${readData.conversation_id} reader=${readData.reader}`,
+      );
+      return { ack: true };
+    }
+
+    const messageData = body.data as PushMessageData;
+    const result = await this.chatService.ingestPushMessage(
+      shopId,
+      messageData,
+    );
     this.logger.log(
-      `Push received conv=${body.data.conversation_id} msg=${body.data.message_id} stored=${result.stored}`,
+      `Push received conv=${messageData.conversation_id} msg=${messageData.message_id} stored=${result.stored}`,
     );
     return { ack: true, stored: result.stored };
   }

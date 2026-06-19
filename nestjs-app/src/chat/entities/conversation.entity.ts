@@ -22,6 +22,10 @@ export class Conversation {
   @Column({ name: 'shop_id', type: 'bigint' })
   shopId: string;
 
+  // Tên shop sở hữu hội thoại (hiển thị làm tiêu đề cuộc trò chuyện).
+  @Column({ name: 'shop_name', type: 'varchar', default: '' })
+  shopName: string;
+
   @Column({ name: 'to_id' })
   toId: string;
 
@@ -36,6 +40,14 @@ export class Conversation {
 
   @Column({ name: 'unread_count', type: 'int', default: 0 })
   unreadCount: number;
+
+  // Mốc thời gian (epoch giây) đã đọc của mỗi phía, đồng bộ từ Shopee mock và
+  // cập nhật realtime. Dùng để hiển thị trạng thái "Đã xem".
+  @Column({ name: 'buyer_last_read_timestamp', type: 'bigint', default: 0 })
+  buyerLastReadTimestamp: string;
+
+  @Column({ name: 'seller_last_read_timestamp', type: 'bigint', default: 0 })
+  sellerLastReadTimestamp: string;
 
   @Column({ name: 'last_message_timestamp', type: 'bigint', default: 0 })
   lastMessageTimestamp: string;

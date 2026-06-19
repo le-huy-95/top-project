@@ -1,7 +1,16 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { RealtimeGateway } from '../realtime/realtime.gateway';
 import { Conversation } from './entities/conversation.entity';
+import { Shop } from './entities/shop.entity';
+
+export interface ShopListItem {
+  shop_id: string;
+  shop_name: string;
+  region: string;
+  status: string;
+}
 
 export interface ConversationItem {
   conversation_id: string;
@@ -10,6 +19,8 @@ export interface ConversationItem {
   last_message_id: string;
   last_message_content: string;
   unread_count: number;
+  buyer_last_read_timestamp: number;
+  seller_last_read_timestamp: number;
   last_message_timestamp: number;
 }
 
@@ -34,7 +45,26 @@ export class ConversationsService {
   constructor(
     @InjectRepository(Conversation)
     private readonly conversationRepository: Repository<Conversation>,
+    @InjectRepository(Shop)
+    private readonly shopRepository: Repository<Shop>,
+    private readonly realtimeGateway: RealtimeGateway,
   ) {}
+
+  /**
+   * Liệt kê tất cả shop đang tồn tại để ISV (nestjs-app) biết cần đồng bộ
+   * hội thoại cho những shop nào. Trong demo chỉ có một partner nên trả về tất cả.
+   */
+  async listShops(): Promise<ShopListItem[]> {
+    const shops = await this.shopRepository.find({
+      order: { createdAt: 'DESC' },
+    });
+    return shops.map((shop) => ({
+      shop_id: shop.shopId,
+      shop_name: shop.shopName,
+      region: shop.region,
+      status: shop.status,
+    }));
+  }
 
   async getConversationList(
     shopId: string,
@@ -65,6 +95,11 @@ export class ConversationsService {
     };
   }
 
+  /**
+   * Người bán (qua ISV/nestjs-app) đánh dấu đã đọc hội thoại: reset badge chưa
+   * đọc và cập nhật mốc seller_last_read_timestamp, rồi báo realtime cho người
+   * mua để hiển thị "Đã xem" trên các tin người mua đã gửi.
+   */
   async markConversationRead(
     shopId: string,
     conversationId: string,
@@ -79,10 +114,21 @@ export class ConversationsService {
       );
     }
 
-    if (conversation.unreadCount !== 0) {
-      conversation.unreadCount = 0;
-      await this.conversationRepository.save(conversation);
-    }
+    const now = Math.floor(Date.now() / 1000);
+    conversation.unreadCount = 0;
+    conversation.sellerLastReadTimestamp = String(now);
+    await this.conversationRepository.save(conversation);
+
+    this.realtimeGateway.emitConversationRead(
+      conversation.toId,
+      conversation.fromId,
+      conversation.shopId,
+      {
+        conversation_id: conversationId,
+        reader: 'seller',
+        last_read_timestamp: now,
+      },
+    );
 
     return {
       conversation_id: conversationId,
@@ -99,6 +145,8 @@ export class ConversationsService {
       last_message_id: row.lastMessageId,
       last_message_content: row.lastMessageContent,
       unread_count: row.unreadCount,
+      buyer_last_read_timestamp: Number(row.buyerLastReadTimestamp ?? 0),
+      seller_last_read_timestamp: Number(row.sellerLastReadTimestamp ?? 0),
       last_message_timestamp: Number(row.lastMessageTimestamp),
     };
   }

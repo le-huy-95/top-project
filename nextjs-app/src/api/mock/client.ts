@@ -5,14 +5,14 @@ import axios, {
   type AxiosInstance,
   type InternalAxiosRequestConfig,
 } from 'axios';
-import { API_BASE_URL } from './config';
+import { API_BASE_URL } from '@/lib/config';
 import {
   clearSession,
   getRefreshToken,
   getToken,
   updateTokens,
-} from './auth';
-import type { AuthResult } from './types';
+} from '@/lib/auth';
+import type { AuthResult } from '@/lib/types';
 
 /**
  * Axios instance phía CLIENT gọi sang nestjs-app (ISV/người bán).
@@ -84,15 +84,3 @@ api.interceptors.response.use(
     return Promise.reject(error);
   },
 );
-
-/** Lấy thông điệp lỗi thân thiện từ AxiosError. */
-export function getErrorMessage(error: unknown, fallback = 'Đã có lỗi xảy ra'): string {
-  if (axios.isAxiosError(error)) {
-    const data = error.response?.data as { message?: string | string[] } | undefined;
-    if (data?.message) {
-      return Array.isArray(data.message) ? data.message.join(', ') : data.message;
-    }
-    return error.message;
-  }
-  return fallback;
-}

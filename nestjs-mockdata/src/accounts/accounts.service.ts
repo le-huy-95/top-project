@@ -4,7 +4,7 @@ import { Repository } from 'typeorm';
 import { Account, AccountType } from './entities/account.entity';
 
 export interface CreateAccountInput {
-  username: string;
+  email: string;
   passwordHash: string;
   accountType: AccountType;
   externalId: string;
@@ -20,8 +20,8 @@ export class AccountsService {
     private readonly accountRepository: Repository<Account>,
   ) {}
 
-  findByUsername(username: string): Promise<Account | null> {
-    return this.accountRepository.findOne({ where: { username } });
+  findByEmail(email: string): Promise<Account | null> {
+    return this.accountRepository.findOne({ where: { email } });
   }
 
   findById(id: string): Promise<Account | null> {
@@ -38,7 +38,7 @@ export class AccountsService {
 
   async create(input: CreateAccountInput): Promise<Account> {
     const account = this.accountRepository.create({
-      username: input.username,
+      email: input.email,
       passwordHash: input.passwordHash,
       accountType: input.accountType,
       externalId: input.externalId,

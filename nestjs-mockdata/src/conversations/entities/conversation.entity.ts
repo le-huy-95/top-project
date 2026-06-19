@@ -34,6 +34,14 @@ export class Conversation {
   @Column({ name: 'unread_count', type: 'int', default: 0 })
   unreadCount: number;
 
+  // Mốc thời gian (epoch giây) đã đọc của mỗi phía. Một tin nhắn được coi là
+  // "đã xem" bởi phía bên kia khi last_read_timestamp của họ >= timestamp tin.
+  @Column({ name: 'buyer_last_read_timestamp', type: 'bigint', default: 0 })
+  buyerLastReadTimestamp: string;
+
+  @Column({ name: 'seller_last_read_timestamp', type: 'bigint', default: 0 })
+  sellerLastReadTimestamp: string;
+
   @Column({ name: 'last_message_timestamp', type: 'bigint' })
   lastMessageTimestamp: string;
 

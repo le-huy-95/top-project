@@ -21,6 +21,10 @@ export class Shop {
   @Column({ name: 'seller_id', type: 'varchar', nullable: true })
   sellerId: string | null;
 
+  // ID người mua đã tạo shop này (dùng để lọc "shop của tôi" / "shop khác").
+  @Column({ name: 'creator_id', type: 'varchar', nullable: true })
+  creatorId: string | null;
+
   @Column({ name: 'partner_id', type: 'varchar', nullable: true })
   partnerId: string | null;
 

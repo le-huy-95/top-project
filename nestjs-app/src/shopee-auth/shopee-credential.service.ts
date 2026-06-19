@@ -8,6 +8,7 @@ export interface UpsertCredentialInput {
   partnerId: string;
   partnerKey: string;
   shopId: string;
+  shopName: string;
   accessToken: string;
   refreshToken: string;
 }
@@ -19,11 +20,14 @@ export class ShopeeCredentialService {
     private readonly credentialRepository: Repository<ShopeeCredential>,
   ) {}
 
-  findByUserId(userId: string): Promise<ShopeeCredential | null> {
-    return this.credentialRepository.findOne({ where: { userId } });
+  findByUserAndShop(
+    userId: string,
+    shopId: string,
+  ): Promise<ShopeeCredential | null> {
+    return this.credentialRepository.findOne({ where: { userId, shopId } });
   }
 
-  /** Liệt kê các shop Shopee mà user đã uỷ quyền (hiện mỗi user 1 bản ghi). */
+  /** Liệt kê tất cả shop Shopee mà user đã uỷ quyền (có thể nhiều shop). */
   listByUserId(userId: string): Promise<ShopeeCredential[]> {
     return this.credentialRepository.find({
       where: { userId },
@@ -31,13 +35,16 @@ export class ShopeeCredentialService {
     });
   }
 
-  /** Tạo mới hoặc cập nhật bộ credential gắn với user đang đăng nhập. */
+  /**
+   * Tạo mới hoặc cập nhật credential theo cặp (user, shop). Kết nối shop mới
+   * sẽ thêm bản ghi mới; kết nối lại cùng shop sẽ cập nhật token/tên.
+   */
   async upsert(input: UpsertCredentialInput): Promise<ShopeeCredential> {
-    const existing = await this.findByUserId(input.userId);
+    const existing = await this.findByUserAndShop(input.userId, input.shopId);
     if (existing) {
       existing.partnerId = input.partnerId;
       existing.partnerKey = input.partnerKey;
-      existing.shopId = input.shopId;
+      existing.shopName = input.shopName;
       existing.accessToken = input.accessToken;
       existing.refreshToken = input.refreshToken;
       return this.credentialRepository.save(existing);
@@ -48,6 +55,7 @@ export class ShopeeCredentialService {
       partnerId: input.partnerId,
       partnerKey: input.partnerKey,
       shopId: input.shopId,
+      shopName: input.shopName,
       accessToken: input.accessToken,
       refreshToken: input.refreshToken,
     });

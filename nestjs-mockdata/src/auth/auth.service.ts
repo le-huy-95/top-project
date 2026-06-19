@@ -17,7 +17,7 @@ export interface AuthResult {
   refresh_token: string;
   account: {
     id: string;
-    username: string;
+    email: string;
     externalId: string;
     accountType: Account['accountType'];
     shopId: string | null;
@@ -52,12 +52,12 @@ export class AuthService {
   }
 
   async register(dto: RegisterDto): Promise<AuthResult> {
-    const existing = await this.accountsService.findByUsername(dto.username);
+    const existing = await this.accountsService.findByEmail(dto.email);
     if (existing) {
-      throw new ConflictException('Username đã tồn tại');
+      throw new ConflictException('Email đã tồn tại');
     }
 
-    const externalId = dto.externalId ?? dto.username;
+    const externalId = dto.externalId ?? dto.email;
     const existingExternal =
       await this.accountsService.findByExternalId(externalId);
     if (existingExternal) {
@@ -68,7 +68,7 @@ export class AuthService {
     const passwordHash = await bcrypt.hash(dto.password, 10);
 
     const account = await this.accountsService.create({
-      username: dto.username,
+      email: dto.email,
       passwordHash,
       accountType,
       externalId,
@@ -81,14 +81,14 @@ export class AuthService {
   }
 
   async login(dto: LoginDto): Promise<AuthResult> {
-    const account = await this.accountsService.findByUsername(dto.username);
+    const account = await this.accountsService.findByEmail(dto.email);
     if (!account) {
-      throw new UnauthorizedException('Sai username hoặc mật khẩu');
+      throw new UnauthorizedException('Sai email hoặc mật khẩu');
     }
 
     const ok = await bcrypt.compare(dto.password, account.passwordHash);
     if (!ok) {
-      throw new UnauthorizedException('Sai username hoặc mật khẩu');
+      throw new UnauthorizedException('Sai email hoặc mật khẩu');
     }
 
     return this.buildAuthResult(account);
@@ -143,7 +143,7 @@ export class AuthService {
       }),
       account: {
         id: account.id,
-        username: account.username,
+        email: account.email,
         externalId: account.externalId,
         accountType: account.accountType,
         shopId: account.shopId,
